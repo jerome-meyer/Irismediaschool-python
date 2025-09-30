@@ -1,0 +1,168 @@
+import tkinter as tk
+import random
+# variables 
+argent_compteur = 0
+multiplicateur = 1
+prix_amelio = 10
+multi_global_prix = 1.45
+prix_amelio_auto = 200
+nbre_de_clickers = 0
+nbre_maisons = 0
+
+color_random = ["red", "blue", "green", "grey", "purple", "black", "pink", "brown", "skyblue", "yellow"]
+root = tk.Tk()
+root.geometry("1200x700")
+
+#trait de con la au milieu
+canvas = tk.Canvas(root, bg="white")
+canvas.pack(fill=tk.BOTH, expand=True)
+canvas.create_line(500, 50, 500, 600, fill="black", width=2)
+
+def mise_a_jour_argent():
+    argent.config(text=f"Vous avez : {round(argent_compteur, 2)} $", font=("Helvetica", 10, "bold"))
+    label_clickers.config(text=f"Auto-clicker : {nbre_de_clickers}")
+
+def principal_clic():
+    global argent_compteur
+    argent_compteur += multiplicateur
+    mise_a_jour_argent()
+
+def erreur_pa_de_thune():
+    erreur_moula = tk.Label(root, text="manque d'argent ", font=("Helvetica", 16, "bold"), fg="red")
+    erreur_moula.place(x=0, y=20)
+    root.after(2000, erreur_moula.destroy)
+
+def evolution_multiplicateur():
+    global multiplicateur
+    global prix_amelio
+    global argent_compteur
+
+    if argent_compteur < prix_amelio:
+        erreur_pa_de_thune()
+    else:
+        argent_compteur -= prix_amelio
+        multiplicateur *= 2
+        prix_amelio *= multi_global_prix
+        mise_a_jour_argent()
+        bouton_multi.config(text=f"Amélioration suivante : {round(prix_amelio, 2)} $")
+
+def ajout_maison():
+    global nbre_maisons
+    global argent_compteur
+    global prix_amelio_auto
+
+    if argent_compteur >= prix_amelio_auto:
+        nbre_de_clickers += 1
+        argent_compteur -= prix_amelio_auto
+        mise_a_jour_argent()
+    else:
+        erreur_pa_de_thune()
+
+
+def ajout_clickers():
+    global nbre_de_clickers
+    global argent_compteur
+    global prix_amelio_auto
+
+    if argent_compteur >= prix_amelio_auto:
+        nbre_de_clickers += 1
+        argent_compteur -= prix_amelio_auto
+        mise_a_jour_argent()
+    else:
+        erreur_pa_de_thune()
+
+def ajout_argent_auto():
+    global argent_compteur
+    argent_compteur += multiplicateur * nbre_de_clickers
+    mise_a_jour_argent()
+    root.after(1000, ajout_argent_auto)
+
+titre = tk.Label(root, text="Clique juste en dessous !")
+titre.place(x=180, y=0)
+
+argent = tk.Label(root, text="Vous avez : 0 $")
+argent.place(x=350, y=0)
+
+bouton_principal = tk.Button(root,
+                             text="Clique !",
+                             command=principal_clic,
+                             width=10,
+                             height=5,
+                             bg="grey",
+                             fg="blue",
+                             font=("Helvetica", 16, "bold"),
+                             )
+bouton_principal.place(x=180, y=50)
+
+bouton_multi = tk.Button(root,
+                         text=f"Amélioration suivante : {round(prix_amelio, 2)} $",
+                         command=evolution_multiplicateur,
+                         width=25,
+                         height=2,
+                         bg="grey",
+                         fg="green",
+                         font=("Helvetica", 16, "bold"),
+                         )
+bouton_multi.place(x=90, y=200)
+
+bouton_10 = tk.Button(root,                       
+                         text=f"Améliore *10 : {round((prix_amelio*10), 2)} $",
+                         command=evolution_multiplicateur,
+                         width=25,
+                         height=2,
+                         bg="grey",
+                         fg="green",
+                         font=("Helvetica", 16, "bold"),
+                         )
+bouton_10.place(x=90, y=300)
+
+clicker_titre = tk.Label(root, text="Ici, gères tes amélirations de clickers", font=("Helvetica", 16, "bold"))
+clicker_titre.place(x=510, y=10)
+
+label_clickers = tk.Label(root, text=f"Auto-clickers : {nbre_de_clickers}", font=("Helvetica", 14, "bold"))
+label_clickers.place(x=510, y=120)
+
+bouton_autoclicker = tk.Button(root,
+                               text="Acheter 1 auto-clicker (200$)",
+                               command=ajout_clickers,
+                               width=25,
+                               height=2,
+                               bg="grey",
+                               fg="blue",
+                               font=("Helvetica", 16, "bold"),
+                               )
+bouton_autoclicker.place(x=510, y=50)
+
+#partie objectif du jeu :
+
+deplacement_maison = 0
+prix_maison= 250
+
+def maison():
+    global argent_compteur, deplacement_maison, prix_maison
+    if argent_compteur >= prix_maison:
+        argent_compteur -= prix_maison
+        mise_a_jour_argent()
+        ajout_maison()
+        
+
+        deplacement_maison += 60
+        # Dessin maison 
+        canvas.create_rectangle(570 + deplacement_maison, 420, 620 + deplacement_maison, 470, fill=random.choice(color_random))  # Base de la maison
+        canvas.create_polygon(570 + deplacement_maison, 420, 595 + deplacement_maison, 390, 620 + deplacement_maison, 420, fill=random.choice(color_random))  # Toit
+        canvas.create_rectangle(585 + deplacement_maison, 450, 600 + deplacement_maison, 470, fill=random.choice(color_random))  # Porte
+        prix_maison = prix_maison*1.105
+        bouton_obj.config(text=f"Prix maison : {round(prix_maison, 2)} $")
+
+
+    else:
+        erreur_pa_de_thune()
+
+
+bouton_obj = tk.Button(root, text=f"Prix maison : {round(prix_maison, 2)} $", command=maison, width=25, height=2, bg="grey", fg="black", font=("Helvetica", 16, 'bold'))
+bouton_obj.place(x=510, y=300)
+
+ajout_argent_auto()
+
+root.mainloop()
+

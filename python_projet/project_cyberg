@@ -1,0 +1,143 @@
+import os
+import random
+import time
+import requests
+import concurrent.futures
+import ctypes  # Pour Windows
+import urllib.parse  # Pour encoder les requêtes
+
+# Clés API Pexels et Pixabay
+cle_api_pexels = "Qlw4xRHQDPhCNfXZq73Xit1qcOlt7lustIWdRMdfOpZBS63MPHvkk7RA"
+cle_api_pixabay = "46669481-1ea8e4110f643c18e02e67196"
+
+# Dossier pour sauvegarder les images téléchargées
+theme = input("Choisissez un thème de fond d'écran : ")
+chemin_bibliotheque = f"bibliotheque_{theme}"
+if not os.path.exists(chemin_bibliotheque):
+    os.makedirs(chemin_bibliotheque)
+
+# Obtenir la résolution de l'écran
+def obtenir_resolution():
+    import screeninfo
+    moniteur = screeninfo.get_monitors()[0]  # Prendre le premier moniteur
+    return moniteur.width, moniteur.height
+
+largeur_ecran, hauteur_ecran = obtenir_resolution()
+
+# Fonction pour télécharger une image depuis une URL
+def telecharger_image(url, chemin_fichier):
+    try:
+        reponse = requests.get(url)
+        reponse.raise_for_status()  # Vérifie que la requête a réussi
+        with open(chemin_fichier, "wb") as f:
+            f.write(reponse.content)
+        print(f"Image téléchargée : {chemin_fichier}")
+    except requests.HTTPError as e:
+        print(f"Erreur lors du téléchargement de l'image : {e}")
+
+# Téléchargement des images en parallèle avec ThreadPoolExecutor
+def telecharger_images_parallel(images_urls, chemin_bibliotheque):
+    with concurrent.futures.ThreadPoolExecutor() as executor:
+        futures = []
+        for i, url in enumerate(images_urls):
+            chemin_fichier = os.path.join(chemin_bibliotheque, f"image_{i}.jpg")
+            futures.append(executor.submit(telecharger_image, url, chemin_fichier))
+        concurrent.futures.wait(futures)
+
+# Fonction pour chercher des images sur Pexels
+def chercher_images_pexels(recherche, max_images=200):
+    headers = {"Authorization": cle_api_pexels}
+    url = f"https://api.pexels.com/v1/search?query={urllib.parse.quote(recherche)}&per_page={max_images}&orientation=landscape"
+    reponse = requests.get(url, headers=headers)
+    if reponse.status_code == 200:
+        return [
+            photo['src']['original'] for photo in reponse.json()['photos']
+            if photo['width'] >= largeur_ecran and photo['height'] >= hauteur_ecran
+        ]
+    else:
+        print(f"Erreur lors de la recherche d'images Pexels : {reponse.status_code}, {reponse.text}")
+        return []
+
+# Fonction pour chercher des images sur Pixabay
+def chercher_images_pixabay(recherche, max_images=200):  # Mettre max_images à 200
+    url = f"https://pixabay.com/api/?key={cle_api_pixabay}&q={urllib.parse.quote(recherche)}&per_page={max_images}&image_type=photo&orientation=horizontal"
+    print(f"URL de Pixabay : {url}")  # Pour débogage
+    reponse = requests.get(url)
+    if reponse.status_code == 200:
+        return [
+            photo['largeImageURL'] for photo in reponse.json()['hits']
+            if photo['imageWidth'] >= largeur_ecran and photo['imageHeight'] >= hauteur_ecran
+        ]
+    else:
+        print(f"Erreur lors de la recherche d'images Pixabay : {reponse.status_code}, {reponse.text}")
+        return []
+
+# Fonction pour choisir l'API avec le plus d'images valides
+def choisir_api(theme):
+    images_pexels = chercher_images_pexels(theme)
+    images_pixabay = chercher_images_pixabay(theme)
+
+    nbre_pexels = len(images_pexels)
+    nbre_pixabay = len(images_pixabay)
+
+    if nbre_pexels >= nbre_pixabay:
+        print(f"API sélectionnée : Pexels avec {nbre_pexels} images valides.")
+        return images_pexels
+    else:
+        print(f"API sélectionnée : Pixabay avec {nbre_pixabay} images valides.")
+        return images_pixabay
+
+# Fonction pour effacer la bibliothèque d'images
+def effacer_bibliotheque():
+    if os.path.exists(chemin_bibliotheque):
+        for fichier in os.listdir(chemin_bibliotheque):
+            chemin_fichier = os.path.join(chemin_bibliotheque, fichier)
+            if os.path.isfile(chemin_fichier):
+                os.remove(chemin_fichier)
+        print("Bibliothèque d'images effacée.")
+
+# Fonction pour changer le fond d'écran (Windows)
+def changer_fond_ecran(chemin_image):
+    if os.name == 'nt':  # Windows
+        chemin_absolu = os.path.abspath(chemin_image)
+        ctypes.windll.user32.SystemParametersInfoW(20, 0, chemin_absolu, 3)
+        print(f"Fond d'écran changé : {chemin_absolu}")
+
+# Fonction principale qui télécharge des images et les change
+def programme_principal():
+    print(f"Téléchargement des images pour le thème : {theme}...")
+
+    # Effacer la bibliothèque d'images avant de télécharger
+    effacer_bibliotheque()
+
+    # Choisir l'API avec le plus d'images valides
+    images_urls = choisir_api(theme)
+
+    if not images_urls:
+        print("Aucune image valide trouvée. Veuillez vérifier le thème ou les APIs.")
+        return
+
+    # Télécharger les images
+    telecharger_images_parallel(images_urls, chemin_bibliotheque)
+
+    # Récupérer toutes les images dans la bibliothèque
+    images = [os.path.join(chemin_bibliotheque, img) for img in os.listdir(chemin_bibliotheque)]
+    temps = float(input("Combien de temps voulez-vous qu'un fond d'écran reste (en seconde) ? "))
+    print(f"L'attente entre deux fonds d'écran est de : {temps} seconde(s)")
+
+    # Vérifie si des images ont bien été téléchargées
+    if not images:
+        print("Aucune image téléchargée après filtrage.")
+        return
+
+    while True:
+        # Sélectionner une image aléatoirement
+        image_aleatoire = random.choice(images)
+        changer_fond_ecran(image_aleatoire)
+
+        # Attente de la durée spécifiée avant de changer d'image
+        time.sleep(temps)
+
+if __name__ == "__main__":
+    programme_principal()
+

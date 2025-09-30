@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Outil de diagnostic réseau
+Analyse la connexion réseau, teste la vitesse, latence et DNS
+"""
+
+import tkinter as tk
+from tkinter import ttk, scrolledtext
+import threading
+import time
+import subprocess
+import platform
+import psutil
+import requests
+import socket
+from datetime import datetime
+import json
+import queue
+
+class NetworkDiagnostic:
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("Diagnostic Réseau")
+        self.root.geometry("800x700")
+        self.root.configure(bg='#f0f0f0')
+        
+        # Queue pour la communication entre threads
+        self.result_queue = queue.Queue()
+        
+        # Liste des serveurs DNS populaires
+        self.dns_servers = {
+            'Google Primary': '8.8.8.8',
+            'Google Secondary': '8.8.4.4',
+            'Cloudflare Primary': '1.1.1.1',
+            'Cloudflare Secondary': '1.0.0.1',
+            'OpenDNS Primary': '208.67.222.222',
+            'OpenDNS Secondary': '208.67.220.220',
+            'Quad9': '9.9.9.9',
+            'AdGuard': '94.140.14.14'
+        }
+        
+        self.create_interface()
+        
+    def create_interface(self):
+        # Frame principal
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        
+        # Configuration du grid
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        main_frame.columnconfigure(1, weight=1)
+        
+        # Titre
+        title_label = ttk.Label(main_frame, text="🌐 Diagnostic Réseau", 
+                               font=('Arial', 16, 'bold'))
+        title_label.grid(row=0, column=0, columnspan=2, pady=(0, 20))
+        
+        # Section informations réseau
+        info_frame = ttk.LabelFrame(main_frame, text="Informations Réseau", padding="10")
+        info_frame.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        info_frame.columnconfigure(1, weight=1)
+        
+        # Labels pour les informations
+        self.ip_label = ttk.Label(info_frame, text="IP Locale: Chargement...")
+        self.ip_label.grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        self.public_ip_label = ttk.Label(info_frame, text="IP Publique: Chargement...")
+        self.public_ip_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        self.interface_label = ttk.Label(info_frame, text="Interface: Chargement...")
+        self.interface_label.grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        # Section tests de vitesse
+        speed_frame = ttk.LabelFrame(main_frame, text="Test de Vitesse", padding="10")
+        speed_frame.grid(row=2, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        speed_frame.columnconfigure(1, weight=1)
+        
+        ttk.Button(speed_frame, text="Tester la Vitesse", 
+                  command=self.start_speed_test).grid(row=0, column=0, padx=(0, 10))
+        
+        self.speed_progress = ttk.Progressbar(speed_frame, mode='indeterminate')
+        self.speed_progress.grid(row=0, column=1, sticky=(tk.W, tk.E))
+        
+        self.download_label = ttk.Label(speed_frame, text="Téléchargement: -")
+        self.download_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        self.upload_label = ttk.Label(speed_frame, text="Envoi: -")
+        self.upload_label.grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        # Section test de latence
+        latency_frame = ttk.LabelFrame(main_frame, text="Test de Latence", padding="10")
+        latency_frame.grid(row=3, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        latency_frame.columnconfigure(1, weight=1)
+        
+        ttk.Button(latency_frame, text="Tester la Latence", 
+                  command=self.start_latency_test).grid(row=0, column=0, padx=(0, 10))
+        
+        self.latency_progress = ttk.Progressbar(latency_frame, mode='indeterminate')
+        self.latency_progress.grid(row=0, column=1, sticky=(tk.W, tk.E))
+        
+        self.latency_label = ttk.Label(latency_frame, text="Latence moyenne: -")
+        self.latency_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=2)
+        
+        # Section test DNS
+        dns_frame = ttk.LabelFrame(main_frame, text="Test DNS", padding="10")
+        dns_frame.grid(row=4, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        dns_frame.columnconfigure(0, weight=1)
+        
+        ttk.Button(dns_frame, text="Tester tous les DNS", 
+                  command=self.start_dns_test).grid(row=0, column=0, pady=(0, 10))
+        
+        # Zone de résultats DNS
+        self.dns_results = scrolledtext.ScrolledText(dns_frame, height=8, width=70)
+        self.dns_results.grid(row=1, column=0, sticky=(tk.W, tk.E))
+        
+        # Bouton diagnostic complet
+        ttk.Button(main_frame, text="🔍 Diagnostic Complet", 
+                  command=self.start_full_diagnostic,
+                  style='Accent.TButton').grid(row=5, column=0, columnspan=2, pady=20)
+        
+        # Démarrer la récupération des infos de base
+        self.get_basic_info()
+        
+    def get_basic_info(self):
+        """Récupère les informations de base du réseau"""
+        def get_info():
+            try:
+                # IP locale
+                hostname = socket.gethostname()
+                local_ip = socket.gethostbyname(hostname)
+                
+                # Interface réseau active
+                interfaces = psutil.net_if_addrs()
+                active_interface = "Non détectée"
+                for interface, addrs in interfaces.items():
+                    for addr in addrs:
+                        if addr.family == socket.AF_INET and not addr.address.startswith('127'):
+                            active_interface = interface
+                            break
+                
+                # IP publique
+                try:
+                    response = requests.get('https://api.ipify.org', timeout=5)
+                    public_ip = response.text
+                except:
+                    public_ip = "Non accessible"
+                
+                # Mise à jour de l'interface
+                self.root.after(0, lambda: self.update_basic_info(local_ip, public_ip, active_interface))
+                
+            except Exception as e:
+                self.root.after(0, lambda: self.update_basic_info("Erreur", "Erreur", str(e)))
+        
+        threading.Thread(target=get_info, daemon=True).start()
+    
+    def update_basic_info(self, local_ip, public_ip, interface):
+        """Met à jour les informations de base dans l'interface"""
+        self.ip_label.config(text=f"IP Locale: {local_ip}")
+        self.public_ip_label.config(text=f"IP Publique: {public_ip}")
+        self.interface_label.config(text=f"Interface: {interface}")
+    
+    def start_speed_test(self):
+        """Démarre le test de vitesse dans un thread séparé"""
+        self.speed_progress.start()
+        threading.Thread(target=self.speed_test, daemon=True).start()
+    
+    def speed_test(self):
+        """Test de vitesse de téléchargement et d'envoi"""
+        try:
+            # Test de téléchargement
+            self.root.after(0, lambda: self.download_label.config(text="Téléchargement: Test en cours..."))
+            
+            start_time = time.time()
+            response = requests.get('http://speedtest.ftp.otenet.gr/files/test10Mb.db', 
+                                  timeout=30, stream=True)
+            
+            total_size = 0
+            for chunk in response.iter_content(chunk_size=8192):
+                total_size += len(chunk)
+            
+            end_time = time.time()
+            duration = end_time - start_time
+            speed_mbps = (total_size * 8) / (duration * 1000000)  # Mbps
+            
+            self.root.after(0, lambda: self.download_label.config(
+                text=f"Téléchargement: {speed_mbps:.2f} Mbps"))
+            
+            # Test d'envoi (simulation avec un petit fichier)
+            self.root.after(0, lambda: self.upload_label.config(text="Envoi: Test en cours..."))
+            
+            data = b'0' * 1024 * 100  # 100KB de données
+            start_time = time.time()
+            
+            try:
+                response = requests.post('https://httpbin.org/post', 
+                                       data=data, timeout=30)
+                end_time = time.time()
+                duration = end_time - start_time
+                upload_speed = (len(data) * 8) / (duration * 1000000)  # Mbps
+                
+                self.root.after(0, lambda: self.upload_label.config(
+                    text=f"Envoi: {upload_speed:.2f} Mbps"))
+            except:
+                self.root.after(0, lambda: self.upload_label.config(
+                    text="Envoi: Test échoué"))
+                
+        except Exception as e:
+            self.root.after(0, lambda: self.download_label.config(
+                text=f"Téléchargement: Erreur - {str(e)}"))
+        
+        finally:
+            self.root.after(0, lambda: self.speed_progress.stop())
+    
+    def start_latency_test(self):
+        """Démarre le test de latence"""
+        self.latency_progress.start()
+        threading.Thread(target=self.latency_test, daemon=True).start()
+    
+    def latency_test(self):
+        """Test de latence avec ping"""
+        try:
+            host = "8.8.8.8"  # Google DNS
+            ping_count = 4
+            
+            if platform.system().lower() == "windows":
+                cmd = ["ping", "-n", str(ping_count), host]
+            else:
+                cmd = ["ping", "-c", str(ping_count), host]
+            
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            
+            if result.returncode == 0:
+                # Parser les résultats du ping
+                lines = result.stdout.split('\n')
+                times = []
+                
+                for line in lines:
+                    if 'time=' in line.lower() or 'temps=' in line.lower():
+                        # Extraire le temps de réponse
+                        if 'time=' in line:
+                            time_part = line.split('time=')[1].split()[0]
+                        else:
+                            time_part = line.split('temps=')[1].split()[0]
+                        
+                        try:
+                            time_val = float(time_part.replace('ms', ''))
+                            times.append(time_val)
+                        except:
+                            continue
+                
+                if times:
+                    avg_latency = sum(times) / len(times)
+                    min_latency = min(times)
+                    max_latency = max(times)
+                    
+                    result_text = f"Latence: Moy={avg_latency:.1f}ms, Min={min_latency:.1f}ms, Max={max_latency:.1f}ms"
+                else:
+                    result_text = "Latence: Impossible de parser les résultats"
+            else:
+                result_text = "Latence: Test échoué"
+                
+        except Exception as e:
+            result_text = f"Latence: Erreur - {str(e)}"
+        
+        self.root.after(0, lambda: self.latency_label.config(text=result_text))
+        self.root.after(0, lambda: self.latency_progress.stop())
+    
+    def start_dns_test(self):
+        """Démarre le test DNS"""
+        threading.Thread(target=self.dns_test, daemon=True).start()
+    
+    def dns_test(self):
+        """Test de tous les serveurs DNS"""
+        self.root.after(0, lambda: self.dns_results.delete(1.0, tk.END))
+        self.root.after(0, lambda: self.dns_results.insert(tk.END, 
+            "🔍 Test des serveurs DNS en cours...\n\n"))
+        
+        results = []
+        
+        for name, dns_ip in self.dns_servers.items():
+            try:
+                start_time = time.time()
+                
+                # Test de ping vers le serveur DNS
+                if platform.system().lower() == "windows":
+                    cmd = ["ping", "-n", "3", dns_ip]
+                else:
+                    cmd = ["ping", "-c", "3", dns_ip]
+                
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                
+                if result.returncode == 0:
+                    # Parser le temps de réponse
+                    lines = result.stdout.split('\n')
+                    times = []
+                    
+                    for line in lines:
+                        if 'time=' in line.lower() or 'temps=' in line.lower():
+                            if 'time=' in line:
+                                time_part = line.split('time=')[1].split()[0]
+                            else:
+                                time_part = line.split('temps=')[1].split()[0]
+                            
+                            try:
+                                time_val = float(time_part.replace('ms', ''))
+                                times.append(time_val)
+                            except:
+                                continue
+                    
+                    if times:
+                        avg_time = sum(times) / len(times)
+                        status = "✅ Accessible"
+                    else:
+                        avg_time = 999
+                        status = "⚠️ Réponse lente"
+                else:
+                    avg_time = 9999
+                    status = "❌ Inaccessible"
+                
+                results.append((name, dns_ip, avg_time, status))
+                
+                # Mise à jour en temps réel
+                self.root.after(0, lambda n=name, ip=dns_ip, t=avg_time, s=status: 
+                    self.dns_results.insert(tk.END, f"{s} {n} ({ip}): {t:.1f}ms\n"))
+                
+            except Exception as e:
+                results.append((name, dns_ip, 9999, f"❌ Erreur: {str(e)}"))
+                self.root.after(0, lambda n=name, ip=dns_ip, e=str(e): 
+                    self.dns_results.insert(tk.END, f"❌ {n} ({ip}): Erreur - {e}\n"))
+        
+        # Trier par temps de réponse et afficher le meilleur
+        results.sort(key=lambda x: x[2])
+        best_dns = results[0] if results else None
+        
+        if best_dns and best_dns[2] < 9999:
+            self.root.after(0, lambda: self.dns_results.insert(tk.END, 
+                f"\n🏆 Meilleur DNS: {best_dns[0]} ({best_dns[1]}) - {best_dns[2]:.1f}ms\n"))
+        
+        self.root.after(0, lambda: self.dns_results.insert(tk.END, 
+            f"\n✅ Test DNS terminé - {datetime.now().strftime('%H:%M:%S')}\n"))
+    
+    def start_full_diagnostic(self):
+        """Lance un diagnostic complet"""
+        threading.Thread(target=self.full_diagnostic, daemon=True).start()
+    
+    def full_diagnostic(self):
+        """Exécute tous les tests en séquence"""
+        self.root.after(0, lambda: self.dns_results.delete(1.0, tk.END))
+        self.root.after(0, lambda: self.dns_results.insert(tk.END, 
+            "🚀 Diagnostic complet en cours...\n\n"))
+        
+        # Test de vitesse
+        self.root.after(0, lambda: self.speed_progress.start())
+        self.speed_test()
+        
+        time.sleep(1)
+        
+        # Test de latence
+        self.root.after(0, lambda: self.latency_progress.start())
+        self.latency_test()
+        
+        time.sleep(1)
+        
+        # Test DNS
+        self.dns_test()
+        
+        self.root.after(0, lambda: self.dns_results.insert(tk.END, 
+            "\n🎉 Diagnostic complet terminé!\n"))
+    
+    def run(self):
+        """Lance l'application"""
+        self.root.mainloop()
+
+if __name__ == "__main__":
+    app = NetworkDiagnostic()
+    app.run()
